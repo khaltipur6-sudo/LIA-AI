@@ -1,0 +1,213 @@
+package com.lia.ai.control
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.KeyEvent
+import com.lia.ai.data.InstalledApp
+import com.lia.ai.data.LocalStore
+import com.lia.ai.data.Reminder
+
+/** Opens apps, YouTube searches, alarms, reminders and other system features through standard Android intents. */
+class AppController(private val context: Context, private val store: LocalStore) {
+
+    private fun start(intent: Intent): Boolean = try {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    // ---------- Apps ----------
+
+    fun installedApps(): List<InstalledApp> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(intent, 0)
+            .map { InstalledApp(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    fun openPackage(pkg: String): Boolean {
+        val i = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        return start(i)
+    }
+
+    /** Opens an app by spoken name. Returns the app label that was opened, or null. */
+    fun openAppByName(spoken: String): String? {
+        val name = spoken.trim().lowercase()
+        if (name.isEmpty()) return null
+        when (name) {
+            "settings", "setting", "সেটিংস", "सेटिंग्स" -> return if (openSettings()) "Settings" else null
+            "camera", "ক্যামেরা", "कैमरा" -> return if (openCamera()) "Camera" else null
+            "gallery", "photos", "গ্যালারি", "गैलरी" -> return if (openGallery()) "Gallery" else null
+            "youtube", "ইউটিউব", "यूट्यूब" -> return if (openYouTube()) "YouTube" else null
+            "chrome", "browser", "ক্রোম", "क्रोम" -> return if (openChrome()) "Chrome" else null
+            "whatsapp", "হোয়াটসঅ্যাপ", "व्हाट्सऐप", "व्हाट्सएप" ->
+                return if (openPackage("com.whatsapp") || openPackage("com.whatsapp.w4b")) "WhatsApp" else null
+        }
+        val apps = installedApps()
+        val match = apps.firstOrNull { it.label.equals(name, true) }
+            ?: apps.firstOrNull { it.label.lowercase().startsWith(name) }
+            ?: apps.firstOrNull { it.label.lowercase().contains(name) }
+            ?: return null
+        return if (openPackage(match.packageName)) match.label else null
+    }
+
+    fun openSettings(): Boolean = start(Intent(Settings.ACTION_SETTINGS))
+
+    fun openCamera(): Boolean =
+        start(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ||
+            start(Intent(MediaStore.ACTION_IMAGE_CAPTURE))
+
+    fun openGallery(): Boolean {
+        val gallery = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY)
+        if (start(gallery)) return true
+        return start(Intent(Intent.ACTION_VIEW).setType("image/*"))
+    }
+
+    fun openChrome(): Boolean {
+        val i = context.packageManager.getLaunchIntentForPackage("com.android.chrome")
+        if (i != null && start(i)) return true
+        return start(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+    }
+
+    fun openUrl(url: String): Boolean = start(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+    fun openAppSettingsFor(pkg: String): Boolean =
+        start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+
+    // ---------- YouTube ----------
+
+    fun openYouTube(): Boolean {
+        val i = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+        if (i != null && start(i)) return true
+        return openUrl("https://www.youtube.com")
+    }
+
+    /** Opens YouTube's own search results. The user taps a video, as YouTube requires. */
+    fun youtubeSearch(query: String): Boolean {
+        val uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
+        val yt = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.youtube")
+        if (start(yt)) return true
+        return start(Intent(Intent.ACTION_VIEW, uri))
+    }
+
+    /** Sends the standard media pause/play key to whichever app is currently playing. */
+    fun mediaKey(keyCode: Int): Boolean = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    fun pauseMusic() = mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+    fun resumeMusic() = mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+    fun nextTrack() = mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+    fun previousTrack() = mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+
+    // ---------- Web ----------
+
+    fun webSearch(query: String): Boolean =
+        openUrl("https://www.google.com/search?q=" + Uri.encode(query))
+
+    // ---------- Alarm / timer / reminders ----------
+
+    fun setAlarm(hour: Int, minute: Int, label: String): Boolean = start(
+        Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+    ) || start(
+        Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, label)
+    )
+
+    fun setTimer(seconds: Int, label: String): Boolean = start(
+        Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+    )
+
+    /** Schedules an in-app reminder notification (inexact, so no special exact-alarm permission is needed). */
+    fun scheduleReminder(text: String, triggerAt: Long): Reminder {
+        val r = Reminder(System.currentTimeMillis(), text, triggerAt)
+        store.addReminder(r)
+        schedule(r)
+        return r
+    }
+
+    private fun schedule(r: Reminder) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, ReminderReceiver::class.java)
+            .putExtra("id", r.id).putExtra("text", r.text)
+        val pi = PendingIntent.getBroadcast(
+            context, r.id.toInt(), intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.triggerAt, pi)
+    }
+
+    fun cancelReminder(id: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(
+            context, id.toInt(), Intent(context, ReminderReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        am.cancel(pi)
+        store.deleteReminder(id)
+    }
+
+    /** Re-registers reminders that are still in the future (alarms are cleared on reboot / app restart). */
+    fun rescheduleAll() {
+        val now = System.currentTimeMillis()
+        store.loadReminders().forEach { if (it.triggerAt > now) schedule(it) else store.deleteReminder(it.id) }
+    }
+
+    // ---------- Clipboard & connectivity ----------
+
+    fun clipboardText(): String? {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        return cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    fun isOnline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    // ---------- Permission screens ----------
+
+    fun openAccessibilitySettings(): Boolean = start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    fun openNotificationSettings(): Boolean = start(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    )
+
+    fun openOwnAppSettings(): Boolean = openAppSettingsFor(context.packageName)
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LIA AI</string>
+    <string name="accessibility_label">LIA AI Screen Control</string>
+    <string name="accessibility_description">Lets LIA AI read on-screen text and perform taps, swipes and scrolls only when you ask her to. You can turn this off at any time.</string>
+</resources>
