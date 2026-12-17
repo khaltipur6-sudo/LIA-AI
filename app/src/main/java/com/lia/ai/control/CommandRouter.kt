@@ -1,5 +1,6 @@
 package com.lia.ai.control
 
+import android.provider.Settings
 import com.lia.ai.data.LocalStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -64,6 +65,45 @@ class CommandRouter(
         }
         if (Regex("(am i|is (the )?phone) (online|connected)|internet (status|connection)|check (my )?internet").containsMatchIn(s)) {
             return Routed.Reply(if (apps.isOnline()) "Yes, you're connected to the internet." else "You're offline right now.")
+        }
+
+        // ----- help -----
+        if (Regex("^(help|commands|what can you do|what can i say|তুমি (?:কি|কী) (?:কি|কী) করতে পারো|(?:কি|কী) (?:কি|কী) করতে পারো|সাহায্য)$").matches(s)) {
+            return Routed.Reply(HELP_TEXT)
+        }
+
+        // ----- device info & quick controls (all work offline) -----
+        if (Regex("^(what('s| is) )?(my |the )?battery( level| percentage| status)?( now)?$|^(check|show) (my )?battery.*|^ব্যাটারি.*|^बैटरी.*").matches(s)) {
+            return Routed.Reply(apps.batteryInfo() ?: "I couldn't read the battery level.")
+        }
+        Regex("^(?:turn |switch )?(on |off )?(?:the |my )?(?:flash ?light|torch)(?: (on|off))?$").find(s)?.let {
+            val on = if (it.groupValues[1].isNotEmpty()) it.groupValues[1].trim() == "on" else it.groupValues[2] != "off"
+            return Routed.Reply(if (apps.setTorch(on)) (if (on) "Flashlight on." else "Flashlight off.") else "I couldn't control the flashlight.")
+        }
+        Regex("^(?:টর্চ|টর্চলাইট)\\s*(জ্বালো|জ্বালাও|চালু করো|অন|নেভাও|বন্ধ করো|অফ)?$").find(s)?.let {
+            val off = it.groupValues[1] in setOf("নেভাও", "বন্ধ করো", "অফ")
+            return Routed.Reply(if (apps.setTorch(!off)) (if (off) "টর্চ বন্ধ করলাম।" else "টর্চ জ্বালালাম।") else "I couldn't control the flashlight.")
+        }
+        if (Regex("^(?:turn )?(?:the )?volume (?:up|down)$|^(?:increase|raise|decrease|lower|reduce|turn up|turn down) (?:the )?volume$|^(?:louder|quieter)$|^ভলিউম (?:বাড়াও|কমাও)$").matches(s)) {
+            val up = Regex("up|increase|raise|louder|বাড়াও").containsMatchIn(s)
+            return Routed.Reply(if (apps.changeVolume(up)) (if (up) "Volume up." else "Volume down.") else "I couldn't change the volume.")
+        }
+        Regex("^(?:open|show|go to)\\s+(wi-?fi|bluetooth|airplane|location|display|sound|battery|mobile data|network)(?: mode)?(?: settings)?$").find(s)?.let {
+            val action = when (it.groupValues[1].replace("-", "")) {
+                "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+                "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                "display" -> Settings.ACTION_DISPLAY_SETTINGS
+                "sound" -> Settings.ACTION_SOUND_SETTINGS
+                "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+                else -> Settings.ACTION_WIRELESS_SETTINGS
+            }
+            return Routed.Reply(if (apps.openSettingsAction(action)) "Opening ${it.groupValues[1]} settings." else "I couldn't open those settings.")
+        }
+        Regex("^(?:call|dial)\\s+([+\\d][\\d\\s-]{4,})$").find(s)?.let {
+            val number = it.groupValues[1].replace(Regex("[\\s-]"), "")
+            return Routed.Reply(if (apps.dial(number)) "Opening the dialer for $number. Press the call button to dial." else "I couldn't open the dialer.")
         }
 
         // ----- media control -----
@@ -167,6 +207,29 @@ class CommandRouter(
             return Routed.Reply(if (n.isEmpty()) "You have no notes yet." else "Your notes:\n" + n.joinToString("\n") { "• ${it.text}" })
         }
 
+        Regex("^(?:নোট করো|নোট লেখো|নোট)(?:[:,]\\s*|\\s+)(.+)$").find(t)?.let {
+            store.addNote(it.groupValues[1])
+            return Routed.Reply("নোট সেভ করলাম: ${it.groupValues[1]}")
+        }
+        if (Regex("^(?:আমার )?নোটগুলো? (?:দেখাও|পড়ো)$").matches(s)) {
+            val n = store.loadNotes()
+            return Routed.Reply(if (n.isEmpty()) "তোমার কোনো নোট নেই।" else "তোমার নোট:\n" + n.joinToString("\n") { "• ${it.text}" })
+        }
+        if (Regex("^(delete|clear)( all)?( my)? notes$").matches(s)) {
+            val n = store.loadNotes()
+            n.forEach { store.deleteNote(it.id) }
+            return Routed.Reply(if (n.isEmpty()) "You have no notes." else "Deleted ${n.size} note${if (n.size == 1) "" else "s"}.")
+        }
+        if (Regex("^(show|list|what are)( my)? reminders$").matches(s)) {
+            val r = store.loadReminders().filter { it.triggerAt > System.currentTimeMillis() }
+            val fmt = SimpleDateFormat("d MMM, hh:mm a", Locale.getDefault())
+            return Routed.Reply(if (r.isEmpty()) "You have no upcoming reminders." else "Your reminders:\n" + r.joinToString("\n") { "• ${it.text} (${fmt.format(Date(it.triggerAt))})" })
+        }
+        if (Regex("^(what do you remember|show (my )?memory|my memory|what do you know about me)$").matches(s)) {
+            val m = store.loadMemory()
+            return Routed.Reply(if (m.isEmpty()) "I haven't saved anything yet. Say \"remember ...\" and I will." else "I remember:\n" + m.joinToString("\n") { "• ${it.text}" })
+        }
+
         // ----- memory (only on explicit request) -----
         Regex("^remember(?: that)?\\s+(.+)$", RegexOption.IGNORE_CASE).find(t)?.let {
             if (!memoryEnabled()) return Routed.Reply("Memory is turned off in Settings, so I can't save that.")
@@ -226,7 +289,7 @@ class CommandRouter(
         if (Regex("^(calculate|what('s| is)|how much is)?\\s*[\\d(].*[+\\-*/x×÷%^].*\\d.*$").matches(s) ||
             Regex("^(calculate|what('s| is)|how much is) ").containsMatchIn(s)
         ) {
-            Calculator.tryEvaluate(s)?.let { return Routed.Reply("$t = $it") }
+            Calculator.tryEvaluate(s)?.let { return Routed.Reply("Answer: $it") }
         }
 
         // ----- web search (Gemini with Google Search grounding; falls back to the browser) -----
@@ -245,5 +308,40 @@ class CommandRouter(
         }
 
         return null
+    }
+
+    /** Tiny offline conversation, used only when there is no internet. Returns null if nothing fits. */
+    fun smallTalk(raw: String): String? {
+        val s = raw.trim().lowercase(Locale.ROOT).trimEnd('.', '!', '?', '।')
+        val bn = raw.any { it in '\u0980'..'\u09FF' }
+        fun pick(en: String, bnText: String) = if (bn) bnText else en
+        return when {
+            Regex("^(hi|hello|hey|hey lia|hi lia|hello lia|নমস্কার|হ্যালো|হাই|সালাম|আসসালামু আলাইকুম)$").matches(s) ->
+                pick("Hi! I'm offline right now, but I can still do many things. Say \"help\" to see them.", "হ্যালো! এখন ইন্টারনেট নেই, তবে অনেক কাজ আমি করতে পারি। \"help\" বললে দেখাব।")
+            Regex("^(how are you|how r u|কেমন আছো|কেমন আছেন|কি খবর)$").matches(s) ->
+                pick("I'm doing well, thank you! How can I help?", "আমি ভালো আছি, ধন্যবাদ! বলো, কীভাবে সাহায্য করতে পারি?")
+            Regex("^(who are you|what is your name|what's your name|তুমি কে|তোমার নাম কি|তোমার নাম কী)$").matches(s) ->
+                pick("I'm LIA, your personal AI assistant.", "আমি লিয়া, তোমার ব্যক্তিগত AI সহকারী।")
+            Regex("^(thanks|thank you|thx|ধন্যবাদ|থ্যাংক ইউ|শুক্রিয়া)$").matches(s) ->
+                pick("You're welcome!", "আপনাকেও ধন্যবাদ!")
+            Regex("^(bye|good ?bye|টা টা|বাই)$").matches(s) ->
+                pick("Bye! Talk soon.", "বাই! আবার কথা হবে।")
+            else -> null
+        }
+    }
+
+    companion object {
+        const val HELP_TEXT = "Here is what I can do:\n" +
+            "• time, date, battery\n" +
+            "• open <app>, open wifi settings, call <number>\n" +
+            "• flashlight on/off, volume up/down\n" +
+            "• set alarm at 7:30 am, set timer 5 minutes\n" +
+            "• remind me to <task> in 10 minutes\n" +
+            "• take a note: <text>, show my notes\n" +
+            "• remember <fact>, what do you remember\n" +
+            "• calculate 25% of 480\n" +
+            "• play <song> on youtube, pause, next\n" +
+            "• read screen, scroll down, go back, go home\n" +
+            "Most of these work without internet. Chatting, web search, code and screenshots need internet."
     }
 }

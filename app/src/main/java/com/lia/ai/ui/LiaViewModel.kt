@@ -133,7 +133,11 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
         addMessage("user", t)
         persist()
 
-        when (val r = router.route(t)) {
+        dispatch(t, router.route(t))
+    }
+
+    private fun dispatch(t: String, routed: Routed?) {
+        when (val r = routed) {
             is Routed.Reply -> reply(r.text)
             is Routed.Approve -> {
                 if (!LiaAccessibilityService.isEnabled()) {
@@ -152,7 +156,7 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
             is Routed.ReadScreen -> readScreen(r.question)
             Routed.StopSpeaking -> state = AiState.IDLE
             is Routed.Ask -> ask(r.prompt, r.useSearch, r.webFallback, null)
-            null -> ask(t, false, null, null)
+            null -> ask(t, false, null, null, allowCmd = true)
         }
     }
 
@@ -172,15 +176,20 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun ask(prompt: String, useSearch: Boolean, webFallback: String?, image: String?) {
+    private fun ask(prompt: String, useSearch: Boolean, webFallback: String?, image: String?, allowCmd: Boolean = false) {
+        online = apps.isOnline()
+        if (!online) {
+            val talk = if (allowCmd) router.smallTalk(prompt) else null
+            reply(
+                talk ?: "You're offline, so I can't chat or search right now. I can still do things like time, date, battery, " +
+                    "flashlight, volume, alarms, timers, reminders, notes, memory, calculations, opening apps and screen control. " +
+                    "Say \"help\" to see them all. Chatting will work again when you're back online."
+            )
+            return
+        }
         val key = secure.getApiKey()
         if (key == null) {
             reply("Please add your Gemini API key in Settings first.")
-            return
-        }
-        online = apps.isOnline()
-        if (!online) {
-            reply("You're offline, so I can only run basic commands like opening apps, time, date, notes and calculations.")
             return
         }
         state = AiState.THINKING
@@ -193,10 +202,20 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
                     sb.append(chunk)
                     updateMessage(placeholder, sb.toString())
                 }
-                val finalText = sb.toString().ifBlank { "I didn't get a reply that time. Please try again." }
-                updateMessage(placeholder, finalText)
+                val rawText = sb.toString().ifBlank { "I didn't get a reply that time. Please try again." }
+                // Gemini may turn a free-form request into one of LIA's own commands: [[CMD: set alarm at 6:30 am]].
+                // Only for the user's own typed/spoken messages, never for text read from the screen or clipboard.
+                val tag = Regex("\\[\\[CMD:(.*?)\\]\\]")
+                val cmd = if (allowCmd) tag.find(rawText)?.groupValues?.get(1)?.trim() else null
+                val finalText = rawText.replace(tag, "").trim()
+                updateMessage(placeholder, finalText.ifBlank { "Okay." })
                 persist()
-                speakIfWanted(finalText)
+                val routed = if (!cmd.isNullOrBlank()) router.route(cmd) else null
+                if (routed is Routed.Reply || routed is Routed.Approve) {
+                    dispatch(cmd!!, routed)
+                } else {
+                    speakIfWanted(finalText.ifBlank { "Okay." })
+                }
             } catch (e: CancellationException) {
                 if (sb.isEmpty()) messages.removeAll { it.id == placeholder }
                 throw e
@@ -240,8 +259,10 @@ You are LIA, a friendly, caring and intelligent female AI assistant inside the A
 $lang
 Your replies may be read aloud, so keep casual answers short and natural (1-4 sentences) and avoid markdown headings, tables and emoji unless asked. For detailed explanations be clear and organised.
 You are also an expert coding assistant (HTML, CSS, JavaScript, Python, Java, Kotlin, C++ and more). When you write code, give complete working code inside fenced markdown code blocks with a language tag, with only brief explanation outside the block.
-You cannot operate the phone yourself in text. The app handles device commands such as "open WhatsApp", "play Hindi songs on YouTube", "set alarm for 7 am", "remind me to X in 10 minutes", "take a note: ...", "scroll down", or "what's on my screen". If the user wants one of these and it reached you, tell them the exact phrase to say.
-Never claim to have done something on the device. Be respectful, honest and age-appropriate.
+The app itself can run device commands. When the user clearly asks for one of them, in any wording or language, answer with one short friendly sentence (for example "Okay, setting that up.") followed by the tag [[CMD: <command>]] using exactly one of these English forms:
+open <app>; set alarm at 7:30 am; set timer 5 minutes; remind me to <task> in 10 minutes; remind me to <task> at 6 pm; take a note: <text>; remember <fact>; play <song> on youtube; search <query> on youtube; call <digits>; flashlight on; flashlight off; volume up; volume down; scroll down; scroll up; go back; go home; what time is it; battery.
+Use the tag only when the user clearly wants that action, never invent other forms, and never put anything inside the tag except the command. Do not claim the action succeeded; the app confirms it.
+Never claim to have done something on the device yourself. Be respectful, honest and age-appropriate.
 Current date and time: $now.
 $mem
         """.trimIndent()
@@ -434,7 +455,12 @@ $mem
         busyModels = true
         viewModelScope.launch {
             try {
-                models = gemini.listModels(key)
+                // Hide special-purpose models (image, voice, robotics, computer-use...) and duplicates.
+                val special = listOf(
+                    "computer-use", "tts", "image", "live", "audio", "native", "embedding", "robotics",
+                    "transcribe", "nano-banana", "omni", "imagen", "veo", "aqa", "learnlm", "customtools", "exp"
+                )
+                models = gemini.listModels(key).distinct().filter { m -> special.none { m.contains(it) } }
                 if (models.isNotEmpty() && settings.model !in models) {
                     toast = "Your selected model isn't in the list; you may want to pick another."
                 }

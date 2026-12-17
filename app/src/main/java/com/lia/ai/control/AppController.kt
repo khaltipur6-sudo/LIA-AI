@@ -6,7 +6,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.os.BatteryManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -120,6 +124,48 @@ class AppController(private val context: Context, private val store: LocalStore)
     fun nextTrack() = mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
     fun previousTrack() = mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
 
+    // ---------- Device helpers (all work without internet) ----------
+
+    fun batteryInfo(): String? = try {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val status = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        "Battery is at $level%" + (if (charging) " and charging." else ".")
+    } catch (e: Exception) {
+        null
+    }
+
+    fun setTorch(on: Boolean): Boolean = try {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val id = cm.cameraIdList.firstOrNull {
+            cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+        if (id == null) false else {
+            cm.setTorchMode(id, on)
+            true
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    fun changeVolume(up: Boolean): Boolean = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val dir = if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    fun openSettingsAction(action: String): Boolean = start(Intent(action))
+
+    /** Opens the dialer with the number filled in. The user presses call themselves (no permission needed). */
+    fun dial(number: String): Boolean = start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))))
+
     // ---------- Web ----------
 
     fun webSearch(query: String): Boolean =
@@ -145,7 +191,17 @@ class AppController(private val context: Context, private val store: LocalStore)
             .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
             .putExtra(AlarmClock.EXTRA_MESSAGE, label)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-    )
+    ) || start(
+        Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, label)
+    ) || try {
+        // No clock app accepted the timer: fall back to LIA's own notification.
+        scheduleReminder("Timer finished ($label)", System.currentTimeMillis() + seconds * 1000L)
+        true
+    } catch (e: Exception) {
+        false
+    }
 
     /** Schedules an in-app reminder notification (inexact, so no special exact-alarm permission is needed). */
     fun scheduleReminder(text: String, triggerAt: Long): Reminder {

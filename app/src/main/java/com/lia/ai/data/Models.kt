@@ -33,7 +33,7 @@ enum class Personality(val label: String, val prompt: String) {
 }
 
 data class AppSettings(
-    val model: String = "gemini-2.5-flash",
+    val model: String = "gemini-flash-latest",
     val language: String = "auto", // auto, en, bn, hi
     val voiceName: String = "",
     val speed: Float = 1.0f,
