@@ -501,9 +501,15 @@ $mem
         }
     }
 
-    fun openAccessibilitySettings() = apps.openAccessibilitySettings()
-    fun openNotificationSettings() = apps.openNotificationSettings()
-    fun openOwnAppSettings() = apps.openOwnAppSettings()
+    fun openAccessibilitySettings() {
+        apps.openAccessibilitySettings()
+    }
+    fun openNotificationSettings() {
+        apps.openNotificationSettings()
+    }
+    fun openOwnAppSettings() {
+        apps.openOwnAppSettings()
+    }
 
     override fun onCleared() {
         voice.shutdown()
