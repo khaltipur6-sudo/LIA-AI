@@ -15,7 +15,20 @@ android {
         versionName = "1.0.0"
     }
 
+    // A fixed signing key, so every new build installs over the old one without uninstalling.
+    signingConfigs {
+        create("lia") {
+            storeFile = file("lia-debug.keystore")
+            storePassword = "android"
+            keyAlias = "liadebug"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("lia")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
