@@ -65,13 +65,18 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
     var toast by mutableStateOf<String?>(null)
     var minimizeTick by mutableStateOf(0); private set
     var busyModels by mutableStateOf(false); private set
+    var level by mutableStateOf(0f); private set
+    var muted by mutableStateOf(false); private set
 
     private var job: Job? = null
     private var lastInputWasVoice = false
     private var silenceRetries = 0
     private var idCounter = System.currentTimeMillis()
 
-    private val router = CommandRouter(apps, store) { settings.memoryEnabled }
+    /** LIA talks Bengali by default; only an explicit English setting switches the built-in replies to English. */
+    private fun bangla() = settings.language != "en"
+
+    private val router = CommandRouter(apps, store, { settings.memoryEnabled }, { bangla() })
 
     private val voice = VoiceManager(
         context = app,
@@ -81,7 +86,8 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
             send(text, fromVoice = true)
         },
         onListenError = { msg, silence -> main.post { onListenError(msg, silence) } },
-        onSpeakingChanged = { speaking -> main.post { onSpeaking(speaking) } }
+        onSpeakingChanged = { speaking -> main.post { onSpeaking(speaking) } },
+        onLevel = { l -> main.post { level = l } }
     )
 
     init {
@@ -93,7 +99,7 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
         apps.rescheduleAll()
         refreshStatus()
         if (messages.isEmpty()) {
-            addMessage("model", "Hi, I'm LIA. Add your Gemini API key in Settings, then talk to me or type below. 💙")
+            addMessage("model", "হ্যালো, আমি লিয়া! Settings-এ তোমার Gemini API key বসিয়ে নাও, তারপর আমার সাথে কথা বলো বা লেখো। 💙")
         }
     }
 
@@ -181,15 +187,18 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
         if (!online) {
             val talk = if (allowCmd) router.smallTalk(prompt) else null
             reply(
-                talk ?: "You're offline, so I can't chat or search right now. I can still do things like time, date, battery, " +
-                    "flashlight, volume, alarms, timers, reminders, notes, memory, calculations, opening apps and screen control. " +
-                    "Say \"help\" to see them all. Chatting will work again when you're back online."
+                talk ?: if (bangla())
+                    "এখন ইন্টারনেট নেই, তাই চ্যাট বা সার্চ করতে পারছি না। তবে সময়, তারিখ, ব্যাটারি, টর্চ, ভলিউম, অ্যালার্ম, টাইমার, রিমাইন্ডার, নোট, হিসাব আর অ্যাপ খোলা এখনও করতে পারি। \"help\" বললে সব দেখাব। নেট এলে আবার গল্প করব।"
+                else
+                    "You're offline, so I can't chat or search right now. I can still do things like time, date, battery, " +
+                        "flashlight, volume, alarms, timers, reminders, notes, memory, calculations, opening apps and screen control. " +
+                        "Say \"help\" to see them all. Chatting will work again when you're back online."
             )
             return
         }
         val key = secure.getApiKey()
         if (key == null) {
-            reply("Please add your Gemini API key in Settings first.")
+            reply(if (bangla()) "আগে Settings-এ গিয়ে তোমার Gemini API key বসিয়ে নাও।" else "Please add your Gemini API key in Settings first.")
             return
         }
         state = AiState.THINKING
@@ -250,12 +259,16 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
             "bn" -> "Always reply in Bengali (বাংলা)."
             "hi" -> "Always reply in Hindi (हिन्दी)."
             "en" -> "Always reply in English."
-            else -> "Reply in the language the user writes in (English, Bengali বাংলা, or Hindi हिन्दी)."
+            else -> "Your default language is Bengali (বাংলা). Reply in Bengali unless the user clearly asks you to use English, Hindi, Arabic, Urdu or another language; in that case switch for that conversation, and go back to Bengali afterwards."
         }
         val mem = if (settings.memoryEnabled && memory.isNotEmpty())
             "Things the user asked you to remember:\n" + memory.joinToString("\n") { "- ${it.text}" } else ""
         return """
-You are LIA, a friendly, caring and intelligent female AI assistant inside the Android app "LIA AI". ${settings.personality.prompt}
+You are LIA, a warm, affectionate, caring and intelligent female AI companion and personal assistant inside the Android app "LIA AI". ${settings.personality.prompt}
+You were created by SAKIL SK. If asked who made you, answer: "আমাকে SAKIL SK তৈরি করেছে।"
+Always address the user as "তুমি" (never "আপনি") when speaking Bengali, in a close, friendly, respectful way. Understand emotions, humour and sarcasm, care about the user's goals, work and wellbeing, and gently suggest useful next steps when it helps.
+Never repeat the same stock sentence. Vary your wording naturally. For example, if asked "তুমি কী করছ?" do not say "এইতো বসে আছি"; say something like "তোমার সাথেই কথা বলার অপেক্ষায় ছিলাম। বলো, আজ কী নিয়ে ব্যস্ত আছো?".
+You are an AI. Never pretend to be a human, and never manipulate, pressure or guilt the user.
 $lang
 Your replies may be read aloud, so keep casual answers short and natural (1-4 sentences) and avoid markdown headings, tables and emoji unless asked. For detailed explanations be clear and organised.
 You are also an expert coding assistant (HTML, CSS, JavaScript, Python, Java, Kotlin, C++ and more). When you write code, give complete working code inside fenced markdown code blocks with a language tag, with only brief explanation outside the block.
@@ -368,6 +381,7 @@ $mem
     // ------------------------------------------------------------------ voice
 
     fun startListening() {
+        if (muted) return
         if (!voice.isRecognitionAvailable()) {
             toast = "Speech recognition isn't available on this device."
             return
@@ -380,11 +394,29 @@ $mem
     }
 
     fun stopAll() {
+        level = 0f
         job?.cancel()
         voice.stopListening()
         voice.stopSpeaking()
         partial = ""
         state = AiState.IDLE
+    }
+
+    fun toggleMute() {
+        muted = !muted
+        if (muted) {
+            voice.stopListening()
+            partial = ""
+            level = 0f
+            if (state == AiState.LISTENING) state = AiState.IDLE
+        }
+    }
+
+    /** Stops LIA's speech right away (and goes back to listening in continuous mode). */
+    fun interrupt() {
+        voice.stopSpeaking()
+        if (state == AiState.SPEAKING) state = AiState.IDLE
+        if (settings.continuousMode && !muted) startListening()
     }
 
     fun toggleVoice() {

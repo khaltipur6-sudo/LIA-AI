@@ -22,7 +22,8 @@ class VoiceManager(
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
     private val onListenError: (String, Boolean) -> Unit, // message, isSilenceTimeout
-    private val onSpeakingChanged: (Boolean) -> Unit
+    private val onSpeakingChanged: (Boolean) -> Unit,
+    private val onLevel: (Float) -> Unit = {}
 ) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -165,7 +166,9 @@ class VoiceManager(
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}

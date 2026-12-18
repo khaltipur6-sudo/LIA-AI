@@ -51,8 +51,9 @@ class AppController(private val context: Context, private val store: LocalStore)
 
     /** Opens an app by spoken name. Returns the app label that was opened, or null. */
     fun openAppByName(spoken: String): String? {
-        val name = spoken.trim().lowercase()
-        if (name.isEmpty()) return null
+        val raw = spoken.trim().lowercase()
+        if (raw.isEmpty()) return null
+        val name = spokenAliases[raw] ?: raw
         when (name) {
             "settings", "setting", "সেটিংস", "सेटिंग्स" -> return if (openSettings()) "Settings" else null
             "camera", "ক্যামেরা", "कैमरा" -> return if (openCamera()) "Camera" else null
@@ -61,6 +62,10 @@ class AppController(private val context: Context, private val store: LocalStore)
             "chrome", "browser", "ক্রোম", "क्रोम" -> return if (openChrome()) "Chrome" else null
             "whatsapp", "হোয়াটসঅ্যাপ", "व्हाट्सऐप", "व्हाट्सएप" ->
                 return if (openPackage("com.whatsapp") || openPackage("com.whatsapp.w4b")) "WhatsApp" else null
+            "maps", "google maps" ->
+                return if (openPackage("com.google.android.apps.maps")) "Maps" else null
+            "files", "file manager" ->
+                return if (openPackage("com.google.android.apps.nbu.files") || openPackage("com.google.android.documentsui") || openPackage("com.android.documentsui")) "Files" else null
         }
         val apps = installedApps()
         val match = apps.firstOrNull { it.label.equals(name, true) }
@@ -69,6 +74,19 @@ class AppController(private val context: Context, private val store: LocalStore)
             ?: return null
         return if (openPackage(match.packageName)) match.label else null
     }
+
+    /** Bengali / Hindi spoken names for common apps, mapped to the names the installed-app search understands. */
+    private val spokenAliases = mapOf(
+        "ইউটিউব" to "youtube", "ইউটিউবে" to "youtube", "ক্রোম" to "chrome", "ব্রাউজার" to "chrome",
+        "হোয়াটসঅ্যাপ" to "whatsapp", "হোয়াটসঅ্যাপে" to "whatsapp", "ক্যামেরা" to "camera", "গ্যালারি" to "gallery",
+        "সেটিংস" to "settings", "সেটিং" to "settings", "ম্যাপ" to "maps", "ম্যাপস" to "maps", "গুগল ম্যাপ" to "maps",
+        "ফাইল" to "files", "ফাইলস" to "files", "ফাইল ম্যানেজার" to "files",
+        "ফেসবুক" to "facebook", "মেসেঞ্জার" to "messenger", "ইনস্টাগ্রাম" to "instagram", "টেলিগ্রাম" to "telegram",
+        "টিকটক" to "tiktok", "জিমেইল" to "gmail", "ক্যালকুলেটর" to "calculator", "ঘড়ি" to "clock",
+        "ফোন" to "phone", "মেসেজ" to "messages", "প্লে স্টোর" to "play store", "গুগল" to "google",
+        "স্পটিফাই" to "spotify", "ইমো" to "imo", "বিকাশ" to "bkash", "নগদ" to "nagad",
+        "यूट्यूब" to "youtube", "क्रोम" to "chrome", "कैमरा" to "camera", "गैलरी" to "gallery"
+    )
 
     fun openSettings(): Boolean = start(Intent(Settings.ACTION_SETTINGS))
 
@@ -126,13 +144,14 @@ class AppController(private val context: Context, private val store: LocalStore)
 
     // ---------- Device helpers (all work without internet) ----------
 
-    fun batteryInfo(): String? = try {
+    fun batteryInfo(bn: Boolean = false): String? = try {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val status = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             ?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-        "Battery is at $level%" + (if (charging) " and charging." else ".")
+        if (bn) "ব্যাটারি এখন $level%" + (if (charging) ", চার্জ হচ্ছে।" else "।")
+        else "Battery is at $level%" + (if (charging) " and charging." else ".")
     } catch (e: Exception) {
         null
     }

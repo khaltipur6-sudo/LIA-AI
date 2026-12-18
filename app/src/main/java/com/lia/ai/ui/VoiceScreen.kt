@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -44,10 +47,10 @@ fun VoiceScreen(vm: LiaViewModel, onMic: () -> Unit, modifier: Modifier = Modifi
     val lastUser = vm.messages.lastOrNull { it.role == "user" }?.text.orEmpty()
 
     val label = when (state) {
-        AiState.IDLE -> if (!vm.hasKey) "Add your Gemini API key in Settings" else "Tap the mic and talk to me"
-        AiState.LISTENING -> "Listening…"
-        AiState.THINKING -> "Thinking…"
-        AiState.SPEAKING -> "Speaking…"
+        AiState.IDLE -> if (vm.muted) "মাইক বন্ধ আছে" else if (!vm.hasKey) "Settings-এ Gemini API key বসাও" else "মাইকে চাপো, আমি শুনছি"
+        AiState.LISTENING -> "শুনছি…"
+        AiState.THINKING -> "ভাবছি…"
+        AiState.SPEAKING -> "বলছি…"
     }
 
     Column(
@@ -60,13 +63,12 @@ fun VoiceScreen(vm: LiaViewModel, onMic: () -> Unit, modifier: Modifier = Modifi
         Spacer(Modifier.height(8.dp))
         Text("LIA AI", color = acc.a, fontSize = 22.sp, letterSpacing = 6.sp)
         Text(
-            if (vm.online) "online" else "offline – basic commands only",
+            if (vm.online) "সংযুক্ত · online" else "ইন্টারনেট নেই · শুধু সাধারণ কমান্ড",
             color = if (vm.online) TextLo else NeonPink, fontSize = 12.sp
         )
 
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            AiCore(state, vm.settings.theme, size = 300.dp)
-            LiaAvatar(vm.settings.theme, speaking = state == AiState.SPEAKING, size = 130.dp)
+            LiaOrb(state, vm.settings.theme, vm.level, size = 320.dp)
         }
 
         Text(label, color = acc.a, fontSize = 16.sp, textAlign = TextAlign.Center)
@@ -91,12 +93,18 @@ fun VoiceScreen(vm: LiaViewModel, onMic: () -> Unit, modifier: Modifier = Modifi
             FilterChip(
                 selected = vm.settings.continuousMode,
                 onClick = { vm.updateSettings(vm.settings.copy(continuousMode = !vm.settings.continuousMode)) },
-                label = { Text("Continuous conversation") }
+                label = { Text("টানা কথোপকথন") }
             )
         }
         Spacer(Modifier.height(14.dp))
 
-        MicButton(state, vm.settings.theme, onMic)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            RoundControl(if (vm.muted) Icons.Filled.MicOff else Icons.Filled.Mic, if (vm.muted) "Unmute" else "Mute", vm.muted, acc.a) { vm.toggleMute() }
+            MicButton(state, vm.settings.theme, onMic)
+            RoundControl(Icons.Filled.VolumeOff, "Stop speaking", false, acc.a) { vm.interrupt() }
+        }
+        Spacer(Modifier.height(12.dp))
+        RoundControl(Icons.Filled.CallEnd, "End", true, NeonPink, size = 56) { vm.stopAll() }
         Spacer(Modifier.height(10.dp))
     }
 }
@@ -121,5 +129,23 @@ private fun MicButton(state: AiState, theme: String, onClick: () -> Unit) {
         ) {
             Icon(if (active) Icons.Filled.Stop else Icons.Filled.Mic, if (active) "Stop" else "Start listening", tint = Bg, modifier = Modifier.size(36.dp))
         }
+    }
+}
+
+@Composable
+private fun RoundControl(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    highlighted: Boolean,
+    color: androidx.compose.ui.graphics.Color,
+    size: Int = 50,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(size.dp).clip(CircleShape)
+            .background(if (highlighted) color.copy(alpha = 0.28f) else Card)
+    ) {
+        Icon(icon, description, tint = color, modifier = Modifier.size((size * 0.5f).dp))
     }
 }
