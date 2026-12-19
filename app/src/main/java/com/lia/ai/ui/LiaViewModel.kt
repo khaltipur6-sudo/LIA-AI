@@ -28,6 +28,7 @@ import com.lia.ai.data.Note
 import com.lia.ai.data.Personality
 import com.lia.ai.data.Reminder
 import com.lia.ai.data.SecureStore
+import com.lia.ai.voice.NeuralVoice
 import com.lia.ai.voice.VoiceManager
 import com.lia.ai.voice.VoiceOption
 import kotlinx.coroutines.CancellationException
@@ -47,6 +48,32 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
     private val gemini = GeminiClient()
     private val apps = AppController(app, store)
     private val main = Handler(Looper.getMainLooper())
+    private val neural = NeuralVoice(
+        viewModelScope,
+        onStart = { state = AiState.SPEAKING },
+        onDone = { if (state == AiState.SPEAKING) state = AiState.IDLE },
+        onError = { _ ->
+            // Natural voice failed (quota, network, key). Use the phone voice for this reply.
+            voice.speak(lastSpokenText, settings.language, settings.speed, settings.pitch, settings.voiceName)
+        }
+    )
+    private var lastSpokenText = ""
+
+    /** Speaks with Gemini's natural voice when enabled and a key is saved; otherwise the phone voice. */
+    private fun speakOut(text: String) {
+        lastSpokenText = text
+        val key = secure.getApiKey()
+        if (settings.neuralVoice && key != null && online) {
+            neural.speak(key, settings.ttsModel, settings.neuralVoiceName, text)
+        } else {
+            voice.speak(text, settings.language, settings.speed, settings.pitch, settings.voiceName)
+        }
+    }
+
+    private fun stopSpeakingAll() {
+        neural.stop()
+        voice.stopSpeaking()
+    }
 
     var settings by mutableStateOf(secure.loadSettings()); private set
     var hasKey by mutableStateOf(secure.getApiKey() != null); private set
@@ -133,7 +160,7 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
         lastInputWasVoice = fromVoice
         silenceRetries = 0
         job?.cancel()
-        voice.stopSpeaking()
+        stopSpeakingAll()
         voice.stopListening()
         partial = ""
         addMessage("user", t)
@@ -176,7 +203,7 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun speakIfWanted(text: String) {
         if (settings.speakReplies || lastInputWasVoice) {
             state = AiState.SPEAKING
-            voice.speak(text, settings.language, settings.speed, settings.pitch, settings.voiceName)
+            speakOut(text)
         } else {
             state = AiState.IDLE
         }
@@ -236,7 +263,7 @@ class LiaViewModel(private val app: Application) : AndroidViewModel(app) {
                 updateMessage(placeholder, if (sb.isEmpty()) msg else sb.toString() + "\n\n[$msg]")
                 persist()
                 state = AiState.IDLE
-                if (lastInputWasVoice) voice.speak(msg, settings.language, settings.speed, settings.pitch, settings.voiceName)
+                if (lastInputWasVoice) speakOut(msg)
             } catch (e: Exception) {
                 updateMessage(placeholder, "Something went wrong: ${e.message}")
                 persist()
@@ -387,7 +414,7 @@ $mem
             return
         }
         job?.cancel()
-        voice.stopSpeaking()
+        stopSpeakingAll()
         partial = ""
         state = AiState.LISTENING
         voice.startListening(settings.language)
@@ -397,7 +424,7 @@ $mem
         level = 0f
         job?.cancel()
         voice.stopListening()
-        voice.stopSpeaking()
+        stopSpeakingAll()
         partial = ""
         state = AiState.IDLE
     }
@@ -414,7 +441,7 @@ $mem
 
     /** Stops LIA's speech right away (and goes back to listening in continuous mode). */
     fun interrupt() {
-        voice.stopSpeaking()
+        stopSpeakingAll()
         if (state == AiState.SPEAKING) state = AiState.IDLE
         if (settings.continuousMode && !muted) startListening()
     }
@@ -461,7 +488,7 @@ $mem
     fun setPersonality(p: Personality) = updateSettings(settings.copy(personality = p))
 
     fun previewVoice() {
-        voice.speak("Hi, I'm LIA. This is how I sound.", settings.language, settings.speed, settings.pitch, settings.voiceName)
+        speakOut("Hi, I'm LIA. This is how I sound.")
     }
 
     fun saveApiKey(key: String) {
@@ -508,7 +535,7 @@ $mem
 
     fun clearHistory() {
         job?.cancel()
-        voice.stopSpeaking()
+        stopSpeakingAll()
         messages.clear()
         store.clearChat()
         state = AiState.IDLE

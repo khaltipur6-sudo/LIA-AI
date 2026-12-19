@@ -62,7 +62,10 @@ class SecureStore(private val context: Context) {
             memoryEnabled = plain.getBoolean("memoryEnabled", d.memoryEnabled),
             continuousMode = plain.getBoolean("continuousMode", d.continuousMode),
             speakReplies = plain.getBoolean("speakReplies", d.speakReplies),
-            theme = plain.getString("theme", d.theme) ?: d.theme
+            theme = plain.getString("theme", d.theme) ?: d.theme,
+            neuralVoice = plain.getBoolean("neuralVoice", d.neuralVoice),
+            neuralVoiceName = plain.getString("neuralVoiceName", d.neuralVoiceName) ?: d.neuralVoiceName,
+            ttsModel = plain.getString("ttsModel", d.ttsModel) ?: d.ttsModel
         )
     }
 
@@ -78,6 +81,9 @@ class SecureStore(private val context: Context) {
             .putBoolean("continuousMode", s.continuousMode)
             .putBoolean("speakReplies", s.speakReplies)
             .putString("theme", s.theme)
+            .putBoolean("neuralVoice", s.neuralVoice)
+            .putString("neuralVoiceName", s.neuralVoiceName)
+            .putString("ttsModel", s.ttsModel)
             .apply()
     }
 }

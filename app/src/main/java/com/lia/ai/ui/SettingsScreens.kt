@@ -129,7 +129,29 @@ fun SettingsScreen(vm: LiaViewModel, go: (Screen) -> Unit) {
 
         SectionTitle("Voice")
         Panel {
-            Text("Voice", color = TextHi)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Natural voice (Gemini)", color = TextHi)
+                    Text("Uses your Gemini key to speak. Falls back to the phone voice if it fails.", color = TextLo, fontSize = 12.sp)
+                }
+                Switch(checked = s.neuralVoice, onCheckedChange = { vm.updateSettings(s.copy(neuralVoice = it)) })
+            }
+            if (s.neuralVoice) {
+                val natural = listOf("Aoede", "Leda", "Kore", "Zephyr", "Autonoe", "Callirrhoe", "Sulafat", "Vindemiatrix")
+                Text("Natural voice style", color = TextHi, modifier = Modifier.padding(top = 4.dp))
+                Dropdown(s.neuralVoiceName, natural.map { it to it }) { vm.updateSettings(s.copy(neuralVoiceName = it)) }
+                Text("Voice model", color = TextHi, modifier = Modifier.padding(top = 4.dp))
+                OutlinedTextField(
+                    value = s.ttsModel,
+                    onValueChange = { vm.updateSettings(s.copy(ttsModel = it.trim())) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("TTS model name") }
+                )
+                Text("If this model isn't on your key, type another TTS model name from the list in Settings → Model.", color = TextLo, fontSize = 12.sp)
+            }
+
+            Text("Phone voice (fallback)", color = TextHi, modifier = Modifier.padding(top = 8.dp))
             val voiceOptions = listOf("" to "Automatic (female-sounding if available)") + vm.voices.map { it.name to it.label }
             val currentLabel = voiceOptions.firstOrNull { it.first == s.voiceName }?.second ?: "Automatic"
             Dropdown(currentLabel, voiceOptions) { vm.updateSettings(s.copy(voiceName = it)) }

@@ -42,7 +42,10 @@ data class AppSettings(
     val memoryEnabled: Boolean = true,
     val continuousMode: Boolean = false,
     val speakReplies: Boolean = true,
-    val theme: String = "neon_blue" // neon_blue, neon_purple, aurora
+    val theme: String = "neon_blue", // neon_blue, neon_purple, aurora
+    val neuralVoice: Boolean = true,      // use Gemini natural voice when a key is saved
+    val neuralVoiceName: String = "Aoede", // Gemini prebuilt voice, e.g. Aoede, Leda, Kore
+    val ttsModel: String = "gemini-2.5-flash-preview-tts"
 )
 
 data class InstalledApp(val label: String, val packageName: String)
